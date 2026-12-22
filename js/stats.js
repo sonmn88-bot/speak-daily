@@ -10,7 +10,8 @@ ROUTES.home = el => {
   const dueCount = Object.values(srs).filter(it => it.due <= S.st.date && !it.grad).length;
   const weekDone = [1, 2, 3, 4, 5, 6, 7].filter(d => dayN(S.week, d) < S.n).length;
   const resume = (LS && !LS.practice && LS.n === S.n) || loadResume();
-  const startLabel = !S.today ? "준비된 레슨을 모두 끝냈어요" : resume ? "이어서 학습하기" : done ? `레슨 ${S.n} 미리 하기` : `레슨 ${S.n} 시작`;
+  const nerr = netErr(); // 연결 문제로 오늘 자료를 못 받음 → '다 끝냈어요' 대신 다시 시도
+  const startLabel = nerr ? "다시 시도" : !S.today ? "준비된 레슨을 모두 끝냈어요" : resume ? "이어서 학습하기" : done ? `레슨 ${S.n} 미리 하기` : `레슨 ${S.n} 시작`;
   const D = S.today || {}, ch = D.chunks || [];
   // 첫 화면의 주인공: 오늘의 첫 표현(학습일) 또는 오늘 대화의 내 첫 표현(복습일)
   const heroEn = ch.length ? ch[0].en : ((D.lines || []).find(l => l.sp === "B" && (l.chunks || []).length) || {}).en || "";
@@ -23,10 +24,10 @@ ROUTES.home = el => {
     <ol class="route" style="--p:${(S.dw - 1) / 6}" aria-label="이번 주 진도 ${S.dw}/7">${[1, 2, 3, 4, 5, 6, 7].map(d => `<li class="${d < S.dw ? "pass" : d === S.dw ? "cur" : ""}"><i></i>${d <= 5 ? d : S.week % 4 === 0 ? "총복습" : "복습"}</li>`).join("")}</ol>
     <section class="hcard">
     <div class="eyebrow">${ch.length ? "Today's line" : "Today"}</div>
-    ${heroEn ? `<div class="hero ${size}" lang="en">${heroHTML}</div>` : `<div class="hero ko-hero">${esc(D.title || S.st.label)}</div>`}
-    <p class="hero-sub">${heroKo ? `<b>${esc(heroKo)}</b> ` : ""}${esc(D.title || S.st.label)}${ch.length ? ` · 표현 ${ch.length}개` : ""}</p>
+    ${nerr ? `<div class="hero ko-hero">${NETERR_T}</div><p class="hero-sub">${NETERR_D}</p>` : `${heroEn ? `<div class="hero ${size}" lang="en">${heroHTML}</div>` : `<div class="hero ko-hero">${esc(D.title || S.st.label)}</div>`}
+    <p class="hero-sub">${heroKo ? `<b>${esc(heroKo)}</b> ` : ""}${esc(D.title || S.st.label)}${ch.length ? ` · 표현 ${ch.length}개` : ""}</p>`}
     ${meta ? `<div class="hmeta">비슷하게 ${meta}</div>` : ""}
-    <button class="go big" id="start" ${S.today ? "" : "disabled"}><span>${startLabel}</span><span class="arr">→</span></button>
+    <button class="go big" id="start" ${S.today || nerr ? "" : "disabled"}><span>${startLabel}</span><span class="arr">→</span></button>
     </section>
     <p class="muted" style="margin-top:10px">${done ? `오늘 ${cnt}레슨 완료 · 오늘 알림은 더 오지 않아요${cnt >= SOFT_PER_DAY ? " · 몰아서 하기보다 복습을 추천해요" : ""}` : `오늘 과제가 남아 있어요 · 받은 알림 ${t.alarms || 0}번`}</p>
     <div id="gate"></div>
@@ -34,7 +35,7 @@ ROUTES.home = el => {
     <div class="sec">Next stops</div>
     ${todayRows()}${missionRow()}${S.st.monthly && S.st.monthly[S.st.date.slice(0, 7)] ? "" : rowHTML("mt", "이번 달 기준 테스트", "같은 질문 3개에 답해 녹음 · 달마다 비교 · 약 5분", "→")}
     <div class="sec">On the go</div>
-    ${rowHTML("lm", "듣기 모드", "이어폰으로 듣고 내 차례에 먼저 말하기", "♪")}${rowHTML("cd", "표현 카드", "배운 표현 넘겨보기", "→")}
+    ${rowHTML("lm", "듣기 모드", "이어폰으로 듣고 내 차례에 먼저 말하기", "→")}${rowHTML("cd", "표현 카드", "배운 표현 넘겨보기", "→")}
     <div class="sec">Mode</div>
     <div class="row seg"><button id="mv" class="${isSilent() ? "" : "sel"}" aria-pressed="${!isSilent()}">소리 모드</button><button id="ms" class="${isSilent() ? "sel" : ""}" aria-pressed="${isSilent()}">조용한 모드</button></div>
     <div id="mconf"></div><p class="muted">밖에서 소리 내기 어려울 땐 조용한 모드(입력·선택으로 진행). 주 3일 이상은 소리 모드를 추천해요.</p>`;
@@ -44,7 +45,7 @@ ROUTES.home = el => {
     const apply = () => { clearResume(); if (LS && !LS.practice) LS = null; setSilent(v); ROUTES.home(el); };
     if (!busy) return apply();
     const box = $("#mconf"); // 진행 중인 레슨이 있으면 먼저 확인
-    box.innerHTML = `<p class="muted gate">진행 중인 레슨은 처음부터 다시 시작돼요. 모드를 바꿀까요?</p><div class="row"><button id="mno">그대로 두기</button><button class="go" id="myes">바꾸기</button></div>`;
+    box.innerHTML = `<p class="muted gate">진행 중인 레슨은 처음부터 다시 시작돼요. 모드를 바꿀까요?</p><div class="row"><button id="mno">그대로 두기</button><button class="go2" id="myes">바꾸기</button></div>`;
     $("#mno").onclick = () => { box.innerHTML = ""; }; $("#myes").onclick = apply;
   };
   $("#mv").onclick = () => mode(false); $("#ms").onclick = () => mode(true);
@@ -56,7 +57,7 @@ ROUTES.home = el => {
     if (done && !resume && S.today) { startLesson(); } // 오늘 과제 뒤 미리 하기: 바로 다음 레슨 시작
     location.hash = "learn";
   };
-  $("#start").onclick = () => { if (resume || !lessonGate($("#gate"), go)) go(); }; // 질문지·3일 체크가 남았으면 시작 전에 한 번 안내
+  $("#start").onclick = () => { if (nerr) return retry(); if (resume || !lessonGate($("#gate"), go)) go(); }; // 질문지·3일 체크가 남았으면 시작 전에 한 번 안내
   bindIntro();
   bindPersonaCard();
 };
@@ -64,7 +65,7 @@ ROUTES.home = el => {
 function rowHTML(id, t1, t2, mark, cls = "", attr = "") { return `<button class="lrow ${cls}" id="${id}" ${attr}><span class="lt"><b>${esc(t1)}</b><small>${esc(t2)}</small></span><span class="lm">${mark}</span></button>`; }
 function missionRow() {
   const m = [...S.st.history].reverse().find(h => h.stats && h.stats.mission);
-  return m ? `<div class="lrow static"><span class="lt"><b>실전 미션</b><small>“${esc(m.stats.mission)}” ${m.date === S.st.date ? "내일까지" : "다음 학습 전까지"} 한 번 써보기</small></span><span class="lm">→</span></div>` : "";
+  return m ? `<div class="lrow static t"><span class="lt"><b>실전 미션</b><small>“${esc(m.stats.mission)}” ${m.date === S.st.date ? "내일까지" : "다음 학습 전까지"} 한 번 써보기</small></span><span class="lm">MISSION</span></div>` : "";
 }
 function analyze() {
   const H = S.st.history, srs = S.st.srs, date = S.st.date;
@@ -209,14 +210,14 @@ ROUTES.stats = el => {
 
   // 월간 요약 코드
   html += `<div class="card"><h3>월간 심층 분석</h3><p class="muted">한 달에 한 번 아래 코드를 복사해서 Claude에게 "월간 분석" 요청과 함께 붙여넣으세요. 다음 달 커리큘럼 조정에 써요.</p>
-    <button class="go" id="cp">요약 코드 복사</button><p class="muted" id="cpm"></p></div>`;
+    <button class="go2" id="cp">요약 코드 복사</button><p class="muted" id="cpm"></p></div>`;
 
   el.innerHTML = html;
 
   el.querySelectorAll(".pill").forEach(b => b.onclick = () => {
     const c = S.chunks[b.dataset.id], it = S.st.srs[b.dataset.id];
     $("#pd").innerHTML = `<div class="card" style="background:var(--bg)"><p class="ko">${esc(c.en)}</p><p class="muted">${esc(c.ko)}${c.note ? `<br>${esc(c.note)}` : ""}<br>O ${it.o} / △ ${it.t} / X ${it.x}, 다음 복습 ${it.due}</p></div>`;
-    speak(c.en, { who: "B" });
+    stopAudio(); speak(c.en, { who: "B" });
   });
   bindMonthly();
   $("#cp").onclick = async () => {
@@ -254,7 +255,7 @@ function monthlyCard() {
 }
 function bindMonthly() {
   if ($("#mt2")) $("#mt2").onclick = () => location.hash = "mtest";
-  document.querySelectorAll("[data-play]").forEach(b => b.onclick = () => playRemote(`${API}/api/rec?k=${encodeURIComponent(KEY)}&id=${encodeURIComponent(b.dataset.play)}`).catch(() => { b.textContent = "재생 실패"; }));
+  document.querySelectorAll("[data-play]").forEach(b => listenBtn(b, () => { const my = PBT; return playRemote(`${API}/api/rec?k=${encodeURIComponent(KEY)}&id=${encodeURIComponent(b.dataset.play)}`, () => my === PBT).catch(() => { b._label = `${esc(b.dataset.play.slice(0, 7))} 재생 실패`; }); }));
 }
 ROUTES.mtest = el => {
   const month = S.st.date.slice(0, 7), answers = []; let i = 0;
@@ -264,21 +265,29 @@ ROUTES.mtest = el => {
     el.innerHTML = `<header><h1>${month} 기준 테스트</h1><h2>질문 ${i + 1} / ${MQ.length}</h2></header>
       <div class="card"><p class="en" style="margin:0">${esc(q.en)}</p><p class="muted">${esc(q.ko)}</p><button id="hq">${ic("speaker")} 질문 듣기</button></div>
       <div class="card"><p class="muted">녹음을 시작하고 60초 동안 답하세요. 완벽하지 않아도 멈추지 말고 계속 말하는 게 중요해요.</p>
-      <div class="timer" id="tm">60</div><button class="go" id="rc">${ic("mic")} 녹음 시작</button><button id="pb" disabled>${ic("play")} 내 답 들어보기</button></div>
+      <div class="timer" id="tm">60</div><button class="go" id="rc" aria-pressed="false">${ic("mic")} 녹음 시작</button><button id="pb" disabled>${ic("play")} 내 답 들어보기</button></div>
       <div class="card"><label>3초 넘게 멈춘 횟수<input id="p" type="number" inputmode="numeric" min="0"></label>
-      <label>자신감 (1~5)</label><div class="row" id="cf">${[1, 2, 3, 4, 5].map(v => `<button data-v="${v}">${v}</button>`).join("")}</div></div>
-      <button class="go" id="nx" disabled>다음</button><p class="muted" id="msg"></p>`;
+      <label>자신감 (1~5)</label><div class="row" id="cf">${[1, 2, 3, 4, 5].map(v => `<button data-v="${v}" aria-pressed="false">${v}</button>`).join("")}</div></div>
+      <button id="nx" disabled>다음</button><p class="muted gate" id="msg" role="status" hidden></p>`;
     let conf = 0;
-    const check = () => { $("#nx").disabled = !!rec || !(blob && conf && $("#p").value !== ""); }; // 녹음 중엔 다음으로 못 넘어감
-    $("#hq").onclick = () => speak(q.en, { who: "A" });
+    const check = () => { // 녹음 중엔 다음으로 못 넘어감. 녹음이 생기면 초록 채움이 '녹음'에서 '다음'으로 옮겨감
+      $("#nx").disabled = !!rec || !(blob && conf && $("#p").value !== "");
+      $("#rc").classList.toggle("go", !blob && !rec); $("#nx").classList.toggle("go", !!blob);
+    };
+    listenBtn($("#hq"), () => speak(q.en, { who: "A" }));
     $("#p").oninput = check;
-    el.querySelectorAll("#cf button").forEach(b => b.onclick = () => { conf = +b.dataset.v; el.querySelectorAll("#cf button").forEach(x => x.classList.toggle("sel", x === b)); check(); });
-    $("#pb").onclick = () => blob && playBlob(blob);
-    const stop = async () => { if (!rec) return; const r = rec; rec = null; blob = await r.stop(); $("#rc").innerHTML = `${ic("mic")} 다시 녹음`; $("#pb").disabled = !blob; check(); };
+    el.querySelectorAll("#cf button").forEach(b => b.onclick = () => { conf = +b.dataset.v; el.querySelectorAll("#cf button").forEach(x => press(x, x === b)); check(); });
+    listenBtn($("#pb"), () => (blob ? playBlob(blob) : null));
+    const stop = async () => {
+      if (!rec) return; const r = rec; rec = null;
+      $("#rc").classList.remove("rec"); $("#rc").setAttribute("aria-pressed", "false"); $("#rc").innerHTML = `${ic("mic")} 다시 녹음`;
+      blob = await r.stop(); if (!$("#pb")) return; $("#pb").disabled = !blob; check();
+    };
     $("#rc").onclick = async () => {
       if (rec) return stop();
-      try { stopAudio(); rec = await recStart(); } catch (e) { $("#msg").textContent = "마이크 권한이 필요해요. 설정에서 허용해주세요."; return; }
-      $("#rc").innerHTML = `${ic("stop")} 녹음 멈추기`; check();
+      try { stopAudio(); resetPB(); rec = await recStart(); }
+      catch (e) { $("#msg").textContent = "마이크가 막혀 있어요. 설정 › Safari › 마이크에서 허용한 뒤 다시 누르세요."; $("#msg").hidden = false; return; }
+      $("#msg").hidden = true; $("#rc").classList.add("rec"); $("#rc").setAttribute("aria-pressed", "true"); $("#rc").innerHTML = `${ic("stop")} 녹음 멈추기`; check();
       const r = RUN, me = rec, tm = $("#tm");
       for (let s = 60; s > 0; s--) { if (r !== RUN || rec !== me || !tm.isConnected) return; tm.textContent = s; await sleep(1000); }
       if (rec === me && tm.isConnected) { tm.textContent = "0"; stop(); }
@@ -299,7 +308,7 @@ ROUTES.mtest = el => {
       el.innerHTML = `<div class="card"><p class="ko">이번 달 기준 테스트 저장 완료</p><p class="muted">다음 달에 같은 질문으로 다시 녹음하면, 분석 탭에서 두 달의 목소리를 비교해 들을 수 있어요.</p></div><button class="go" id="h">분석 보기</button>`;
       $("#h").onclick = () => location.hash = "stats";
     } catch (e) {
-      el.innerHTML = `<div class="card"><p class="ko">저장하지 못했어요</p><p class="muted">${esc(e.message)}. 알림 서버를 최신 코드로 바꿨는지 확인하세요.</p></div><button class="go" id="re">다시 저장</button>`;
+      el.innerHTML = `<div class="card"><p class="ko">저장하지 못했어요</p><p class="muted">연결이 끊겼어요. 녹음은 이 화면에 남아 있어요. 연결되면 다시 저장을 눌러주세요.</p><p class="err">오류 코드 ${esc(e.message)}</p></div><button class="go" id="re">다시 저장</button>`;
       $("#re").onclick = save;
     }
   };
@@ -316,15 +325,15 @@ ROUTES.cards = (el, parts) => {
   if (weak) list = list.filter(isWeak);
   const lv = c => (!srs[c.id] ? "" : srs[c.id].grad ? "lvg" : "lv" + srs[c.id].level);
   el.innerHTML = `<header><h1>주차별 표현</h1><h2>${w}주차 ${esc(S.weeks[w].theme)}</h2></header>
-    <div class="pills">${weeks.map(x => `<button class="pill ${x === w ? "sel" : ""}" data-w="${x}">${x}주차</button>`).join("")}
-      <button class="pill ${weak ? "sel" : ""}" id="wk">약한 표현만</button></div>
+    <div class="pills">${weeks.map(x => `<button class="pill ${x === w ? "sel" : ""}" aria-pressed="${x === w}" data-w="${x}">${x}주차</button>`).join("")}
+      <button class="pill ${weak ? "sel" : ""}" aria-pressed="${weak}" id="wk">약한 표현만</button></div>
     <button class="go" id="fl" ${list.length ? "" : "disabled"}>${ic("cards")} 카드로 외우기 (${list.length}개)</button>
     <div class="card" style="margin-top:14px">${list.length ? `<ul class="list">${list.map(c => `<li><span class="pill ${lv(c)}" style="display:inline-block;padding:2px 8px;font-size:11px;margin-right:6px">${srs[c.id] ? (srs[c.id].grad ? "졸업" : "Lv" + srs[c.id].level) : "새"}</span>
       <b>${esc(c.en)}</b> <button class="vbtn iconbtn" aria-label="${esc(c.en)} 듣기" data-s="${esc(c.id)}">${ic("speaker")}</button><br><span class="muted">${esc(c.ko)}${c.sound ? ` · ${ic("wave", 14)} ${esc(c.sound)}` : ""}</span></li>`).join("")}</ul>`
       : `<p class="muted">${weak ? "이 주차에는 약한 표현이 없어요." : "아직 배운 표현이 없어요."}</p>`}</div>`;
   el.querySelectorAll("[data-w]").forEach(b => b.onclick = () => location.hash = `cards/${b.dataset.w}${weak ? "/weak" : ""}`);
   $("#wk").onclick = () => location.hash = `cards/${w}${weak ? "" : "/weak"}`;
-  el.querySelectorAll("[data-s]").forEach(b => b.onclick = () => speak(S.chunks[b.dataset.s].en, { who: "B" }));
+  el.querySelectorAll("[data-s]").forEach(b => listenBtn(b, () => speak(S.chunks[b.dataset.s].en, { who: "B" }), true));
   $("#fl").onclick = () => flash(el, list, () => ROUTES.cards(el, parts));
 };
 function flash(el, list, back) {
@@ -339,16 +348,16 @@ function flash(el, list, back) {
     }
     const it = q[0], c = it.c, front = dir === "ko" ? c.ko : c.en;
     el.innerHTML = `<header><h1>카드로 외우기</h1><h2>남은 카드 ${q.length}</h2></header>
-      <div class="row" style="margin-top:-6px"><button class="pill ${dir === "ko" ? "sel" : ""}" id="dk">한→영</button><button class="pill ${dir === "en" ? "sel" : ""}" id="de">영→한</button></div>
-      <div class="card" style="min-height:200px;margin-top:12px"><p class="ko" style="font-size:24px">${esc(front)}</p>
+      <div class="row" style="margin-top:-6px"><button class="pill ${dir === "ko" ? "sel" : ""}" aria-pressed="${dir === "ko"}" id="dk">한→영</button><button class="pill ${dir === "en" ? "sel" : ""}" aria-pressed="${dir === "en"}" id="de">영→한</button></div>
+      <div class="card" style="min-height:200px;margin-top:12px"><p class="ko">${esc(front)}</p>
         ${dir === "ko" && c.use_ko ? `<p class="muted">${ic("pin", 14)} ${esc(c.use_ko)}</p>` : ""}<div id="bk2"></div></div>
       <div id="ctl"><button class="go" id="fp">뒤집기</button></div>`;
     const setDir = d => { dir = d; try { localStorage.setItem("sd_dir", d); } catch (e) {} show(); };
     $("#dk").onclick = () => setDir("ko"); $("#de").onclick = () => setDir("en");
     $("#fp").onclick = () => {
-      $("#bk2").innerHTML = `<p class="en" style="font-size:22px;font-weight:700">${esc(dir === "ko" ? c.en : c.ko)}</p>
+      $("#bk2").innerHTML = `<p class="en">${esc(dir === "ko" ? c.en : c.ko)}</p>
         ${c.sound ? `<p class="muted">${ic("wave", 14)} ${esc(c.sound)}</p>` : ""}<p class="muted">${ic("bulb", 14)} ${esc(c.note || "")}</p><button class="vbtn" id="sp">${ic("speaker")} 듣기</button>`;
-      $("#sp").onclick = () => speak(c.en, { who: "B" });
+      listenBtn($("#sp"), () => speak(c.en, { who: "B" }));
       $("#ctl").innerHTML = `<div class="row"><button class="bX" id="no">몰랐음</button><button class="bO" id="ok">알았음</button></div>`;
       $("#ok").onclick = () => { if (!it.miss) known++; q.shift(); show(); };
       $("#no").onclick = () => { again++; it.miss++; q.shift(); if (it.miss < 4) q.splice(Math.min(3, q.length), 0, it); show(); };
@@ -373,8 +382,8 @@ ROUTES.radio = el => {
   try { mode = localStorage.getItem("sd_rmode") || "gap"; subs = localStorage.getItem("sd_rsubs") !== "0"; } catch (e) {}
   const voiceOf = (it, sp) => (sp === "A" && it.cast.A && it.cast.A.gender === "m" ? "C" : sp);
   const draw = () => {
-    const modeCard = `<div class="card"><h3>방식</h3><div class="row"><button id="mg" class="${mode === "gap" ? "sel" : ""}">내 차례 먼저 말하기</button><button id="ma" class="${mode === "all" ? "sel" : ""}">대화 그대로</button></div>
-        <button id="mc" class="${mode === "chunk" ? "sel" : ""}">표현 떠올리기 (한국어 → 영어)</button>`;
+    const modeCard = `<div class="card"><h3>방식</h3><div class="row"><button id="mg" class="${mode === "gap" ? "sel" : ""}" aria-pressed="${mode === "gap"}">내 차례 먼저 말하기</button><button id="ma" class="${mode === "all" ? "sel" : ""}" aria-pressed="${mode === "all"}">대화 그대로</button></div>
+        <button id="mc" class="${mode === "chunk" ? "sel" : ""}" aria-pressed="${mode === "chunk"}">표현 떠올리기 (한국어 → 영어)</button>`;
     if (mode === "chunk") {
       const x = cards[Math.min(ci, cards.length - 1)];
       el.innerHTML = `<header><h1>듣기 모드</h1><h2>표현 떠올리기</h2></header>

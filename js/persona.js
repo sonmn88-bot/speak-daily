@@ -241,7 +241,7 @@ ROUTES.note = el => {
     <label for="nt" style="margin-top:12px;display:block">내용</label><textarea id="nt" rows="3" maxlength="200" placeholder="예: 다음 주 화요일에 외국인 학부모와 첫 상담이 있어요"></textarea></div>
     <button class="go" id="sv" disabled>보내기</button><p class="muted" id="res"></p>`;
   const ok = () => { $("#sv").disabled = !(cat && $("#nt").value.trim()); };
-  el.querySelectorAll("[data-c]").forEach(b => b.onclick = () => { cat = cats[+b.dataset.c]; el.querySelectorAll("[data-c]").forEach(x => x.classList.toggle("sel", x === b)); ok(); });
+  el.querySelectorAll("[data-c]").forEach(b => b.onclick = () => { cat = cats[+b.dataset.c]; el.querySelectorAll("[data-c]").forEach(x => press(x, x === b)); ok(); });
   $("#nt").oninput = ok;
   $("#sv").onclick = async () => {
     $("#sv").disabled = true;
@@ -272,13 +272,13 @@ function bindPersonaCard() {
 function todayRows() {
   const r = [], done = testsDone(), next = TORDER.find(k => !done.includes(k));
   const old = ["situ", "voice"].find(k => S.st.tests && S.st.tests[k] && (Date.parse(S.st.date) - Date.parse(S.st.tests[k].date)) / DAYMS >= 60);
-  if (!helpSeen()) r.push(`<div class="lrow-wrap" id="intro">${rowHTML("ih", "처음이세요? 1분 사용법", "레슨 순서·채점·복습 시기 · 오른쪽 위 ?로 다시 보기", "?")}<button class="x" id="ix" aria-label="사용법 안내 닫기">${ic("x", 18)}</button></div>`);
+  if (!helpSeen()) r.push(`<div class="lrow-wrap" id="intro">${rowHTML("ih", "처음이세요? 1분 사용법", "레슨 순서·채점·복습 시기 · 오른쪽 위 ?로 다시 보기", "→")}<button class="x" id="ix" aria-label="사용법 안내 닫기">${ic("x", 18)}</button></div>`);
   if (!profileDone()) r.push(rowHTML("pf", "3분 질문지", "직업·만나는 사람·말투를 고르면 대화가 내 이야기로", "NEW", "t"));
   else if (checkDue()) r.push(rowHTML("ck", "3일 체크 · 1분", "며칠 안에 있을 대화를 미리 연습하게 바꿔줘요", "DUE", "t"));
   if (next) r.push(rowHTML("tn", `${TESTS[next].name}`, `성격·말투 검사 ${done.length}/3 · 할수록 대사가 더 나다워져요`, TESTS[next].time.split(" · ")[0].replace(/[^0-9]/g, "") + "분", "", `data-k="${next}"`));
   else if (old) r.push(rowHTML("tn", `${TESTS[old].name} 다시 하기`, "두 달이 지났어요 · 그사이 달라졌을 수 있어요", "→", "", `data-k="${old}"`));
   if (done.length) r.push(rowHTML("mec", "내 캐릭터 보기", "검사로 정리된 레슨 속 '나'", "→"));
-  if (profileDone()) r.push(rowHTML("nt", "추가 정보 보내기", "다가오는 일정·배우고 싶은 말", "+"), rowHTML("pf", "내 답 고치기", "질문지 답 바꾸기", "→"));
+  if (profileDone()) r.push(rowHTML("nt", "추가 정보 보내기", "다가오는 일정·배우고 싶은 말", "→"), rowHTML("pf", "내 답 고치기", "질문지 답 바꾸기", "→"));
   return r.join("");
 }
 
@@ -301,7 +301,7 @@ function lessonGate(box, go) {
     <button class="go" id="gyes">${kind === "profile" ? "질문지 하고 시작" : "체크하고 시작"}</button><button id="gno">오늘은 바로 레슨 시작</button></div>`;
   $("#gyes").onclick = () => { location.hash = kind + "/go"; };
   $("#gno").onclick = () => { skip(kind); track("gateSkip", { kind }); go(); };
-  box.scrollIntoView({ behavior: "smooth", block: "center" });
+  box.scrollIntoView({ behavior: scrollMode(), block: "center" });
   return true;
 }
 
