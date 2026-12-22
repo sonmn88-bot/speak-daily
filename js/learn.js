@@ -54,7 +54,7 @@ function pickCue(c, fmt, tries) {
 function cueHTML(cue, c, verb) {
   const tag = `<span class="cue">${cue.kind}</span>`;
   if (cue.sit) return `${tag}<p class="muted">이럴 때 영어로 뭐라고 할까요?</p><p class="ko">${esc(cue.ko)}</p>`;
-  if (cue.mine) return `${tag}<p class="muted">내가 만든 문장이에요. 빈칸까지 채워 전체를 ${verb}.</p><p class="en" style="font-size:18px">${esc(blank(cue.en, c))}</p>`;
+  if (cue.mine) return `${tag}<p class="muted">내가 만든 문장이에요. 빈칸까지 채워 전체를 ${verb}.</p><p class="en sm">${esc(blank(cue.en, c))}</p>`;
   return `${tag}${cue.ctx ? `<p class="muted">${esc(cue.ctx)}</p>` : ""}<p class="ko">${esc(cue.ko)}</p>`;
 }
 
@@ -231,6 +231,11 @@ function startLesson() {
 const doneToday = () => S.st.today.lessons || (S.st.today.done ? 1 : 0);
 ROUTES.learn = el => {
   if (LS && (LS.practice || LS.n === S.n)) return renderLearn(el);
+  if (netErr()) { // 연결 문제로 자료를 못 받음: '다 끝냈어요'로 보이지 않게
+    el.innerHTML = `<header><h1>레슨 ${S.n}</h1><h2>${NETERR_T}</h2></header>
+      <div class="card"><p class="muted">${NETERR_D}</p><button class="go" id="retry">다시 시도</button></div>`;
+    $("#retry").onclick = retry; return;
+  }
   if (!S.today) {
     el.innerHTML = `<header><h1>레슨 ${S.n}</h1><h2>준비된 레슨을 모두 끝냈어요</h2></header>
       <div class="card"><p class="muted">${S.week}주차 ${S.dw}일 자료가 아직 올라오지 않았어요. 그동안 표현 카드나 듣기 모드로 복습해 보세요.</p>
@@ -252,6 +257,7 @@ ROUTES.learn = el => {
 
 function renderLearn(el) {
   stopAudio(); RUN++;
+  if (CUR_REC) CUR_REC.stop(); // 녹음 중에 다음 단계로 넘어가도 마이크가 켜져 있지 않게
   if (LS.lastStep != null && LS.lastStep !== LS.step) {
     const ms = Date.now() - LS.stepAt;
     LS.stats.activeMs = (LS.stats.activeMs || 0) + Math.min(ms, 10 * 60000); // 한 단계에서 10분 넘게 멈춰 있던 시간은 빼고 셈
@@ -285,13 +291,13 @@ function recall(el) {
       ${aud ? `<p class="muted">글자 없이 상대 말을 듣고, 내 대사를 영어로 말하세요.</p><button id="ctxp">${ic("speaker")} 상대 말 듣기</button>`
             : `${it.ctx ? `<p class="muted">${esc(it.ctx)}</p>` : ""}<p class="ko">${esc(it.ko)}</p>`}<div id="ans"></div></div>
       <p class="muted">영어로 소리 내 말한 다음 정답을 확인하세요.</p><div id="ctl"><button class="go" id="reveal">정답 보기</button></div>`;
-    if (aud) { $("#ctxp").onclick = () => { LS.stats.replays++; speak(it.ctxEn, { who: vo("A") }); }; speak(it.ctxEn, { who: vo("A") }); }
+    if (aud) { listenBtn($("#ctxp"), () => { LS.stats.replays++; return speak(it.ctxEn, { who: vo("A") }); }); speak(it.ctxEn, { who: vo("A") }); }
     gateReveal("reveal", slow => {
       if (slow) LS.stats.slow++;
       $("#ans").innerHTML = `${aud ? `<p class="muted">${esc(it.ko)}</p>` : ""}<div class="en">${hl(it.en, it.ids)}</div>`;
       speak(it.en, { who: "B" });
       $("#ctl").innerHTML = `<button id="again">${ic("speaker")} 다시 듣기</button>${gradeRow(slow)}`;
-      $("#again").onclick = () => { LS.stats.replays++; speak(it.en, { who: "B" }); };
+      listenBtn($("#again"), () => { LS.stats.replays++; return speak(it.en, { who: "B" }); });
       onGrade(el, r => { mark(it.ids, r); i++; i < items.length ? show() : next(); });
     });
   };
@@ -309,7 +315,7 @@ function recallSilent(el) {
       <p class="ko">${esc(l.ko)}</p><p class="muted">${long ? "알맞은 내 대사를 고르세요." : "내 대사를 영어로 입력하세요. 핵심 표현이 맞으면 돼요."}</p><div id="bw"></div><div id="res"></div></div><div id="ctl"></div>`;
     const done = (r, typed) => {
       const ok = r === "O";
-      $("#res").innerHTML = `<p class="ko" style="margin-top:12px;color:${ok ? "var(--o)" : r === "T" ? "var(--t)" : "var(--x)"}">${ok ? "정답!" : r === "T" ? "핵심 표현은 맞아요" : "정답은"}</p>
+      $("#res").innerHTML = `<p class="ko vd ${ok ? "o" : r === "T" ? "t" : "x"}">${ok ? "정답!" : r === "T" ? "핵심 표현은 맞아요" : "정답은"}</p>
         <div class="en">${typed != null && !ok ? diffHTML(typed, l.en) : hl(l.en, l.chunks)}</div>`;
       $("#ctl").innerHTML = `<button class="go" id="nx">${i < items.length - 1 ? "다음" : `다음: ${nextLabel()}`}</button>`;
       $("#nx").onclick = () => { i++; show(); };
@@ -318,7 +324,7 @@ function recallSilent(el) {
     const opts = shuffle([l, ...shuffle(mine.filter(x => x !== l)).slice(0, 2)]);
     $("#bw").innerHTML = opts.map((o, k) => `<button class="opt" data-o="${k}">${esc(o.en)}</button>`).join("");
     el.querySelectorAll("[data-o]").forEach(b => b.onclick = () => {
-      el.querySelectorAll("[data-o]").forEach(x => { x.disabled = true; if (opts[+x.dataset.o] === l) x.classList.add("right"); else if (x === b) x.classList.add("wrong"); });
+      el.querySelectorAll("[data-o]").forEach(x => settleOpt(x, opts[+x.dataset.o] === l, x === b));
       done(opts[+b.dataset.o] === l ? "O" : "X");
     });
   };
@@ -343,7 +349,7 @@ function quiz(el, list, onDone) {
     if (it.fmt === "build") {
       $("#q").innerHTML = `<p class="muted">단어를 순서대로 눌러 문장을 완성하세요.</p>${cueHTML(t, c, "완성하세요")}<div id="bw"></div>`;
       buildWidget($("#bw"), t.en, ok => {
-        $("#ans").innerHTML = `<p class="ko" style="color:${ok ? "var(--o)" : "var(--x)"}">${ok ? "정답!" : "정답은"}</p><div class="en">${hl(t.en, [c.id])}</div>`;
+        $("#ans").innerHTML = `<p class="ko vd ${ok ? "o" : "x"}">${ok ? "정답!" : "정답은"}</p><div class="en">${hl(t.en, [c.id])}</div>`;
         auto(t.en, "B");
         // 조각 맞추기는 보고 고르는 연습이라 맞혀도 △로 기록 (다시 떠올려 말할 기회를 줌)
         $("#ctl").innerHTML = `<button class="go" id="nx">다음</button>`; $("#nx").onclick = () => grade(ok ? "T" : "X");
@@ -353,7 +359,7 @@ function quiz(el, list, onDone) {
     if (it.fmt === "type") {
       $("#q").innerHTML = `<p class="muted">영어로 입력하세요. 틀린 표현은 조금 뒤에 다시 나와요.</p>${cueHTML(t, c, "입력하세요")}<div id="bw"></div>`;
       typeWidget($("#bw"), t.en, c, (r, v) => {
-        $("#ans").innerHTML = `<p class="ko" style="color:${r === "O" ? "var(--o)" : r === "T" ? "var(--t)" : "var(--x)"}">${r === "O" ? "정답!" : r === "T" ? "핵심 표현은 맞아요" : "정답은"}</p>
+        $("#ans").innerHTML = `<p class="ko vd ${r === "O" ? "o" : r === "T" ? "t" : "x"}">${r === "O" ? "정답!" : r === "T" ? "핵심 표현은 맞아요" : "정답은"}</p>
           <div class="en">${r === "O" ? hl(t.en, [c.id]) : diffHTML(v, t.en)}</div>${c.sound ? `<p class="muted">${ic("wave", 14)} ${esc(c.sound)}</p>` : ""}`;
         $("#ctl").innerHTML = `<button class="go" id="nx">다음</button>`; $("#nx").onclick = () => grade(r);
       });
@@ -374,33 +380,42 @@ function warmup(el) { quiz(el, LS.due, next); }
 function finalTest(el) { quiz(el, LS.test, next); }
 
 // ---------- 듣기 ----------
-async function playAll(rate) {
-  const r = RUN; LS.stats.listenPlays++;
-  for (const l of LS.day.lines) { if (r !== RUN) return; await speak(l.en, { rate, who: vo(l.sp) }); await sleep(250); }
+async function playAll(rate, onLine) {
+  const r = RUN, L = LS.day.lines; LS.stats.listenPlays++;
+  for (let i = 0; i < L.length; i++) { if (r !== RUN) return; if (onLine) onLine(i + 1, L.length); await speak(L[i].en, { rate, who: vo(L[i].sp) }); await sleep(250); }
 }
 function listen(el) {
   const d = LS.day; let asked = false;
   el.innerHTML = `<div class="card"><p class="muted">${esc(d.context_ko)}</p><p class="muted">자막 없이 끝까지 들어보세요.</p>
     <button class="go" id="play">${ic("play")} 대화 듣기</button>${LS.silent ? `<button id="read">${ic("book")} 소리 없이 대본 읽기</button>` : ""}<div id="q"></div></div>`;
   if (LS.silent) $("#read").onclick = () => {
-    $("#read").remove();
+    $("#read").remove(); $("#play").classList.remove("go"); // 초록 채움은 아래 '다음' 하나만
     $("#q").insertAdjacentHTML("beforebegin", `<div id="tx">${d.lines.map(l => `<div class="line"><div class="sp">${esc(who(l.sp))}</div>${esc(l.en)}</div>`).join("")}</div>`);
     if (!asked) { asked = true; showQ(); }
   };
-  $("#play").onclick = async () => {
-    const b = $("#play"); b.disabled = true; await playAll(1);
-    if (!$("#play")) return; b.disabled = false; b.innerHTML = `${ic("play")} 다시 듣기`;
+  // 재생 중엔 '멈추기 · n/12줄', 누르면 멈춤. 한 번 들은 뒤엔 보조 버튼(초록 채움은 '다음' 하나만)
+  let tok = 0;
+  const played = b => {
+    b.setAttribute("aria-pressed", "false"); b.classList.remove("go"); b.innerHTML = `${ic("play")} 다시 듣기`;
     if (!asked) { asked = true; showQ(); }
+  };
+  $("#play").onclick = async () => {
+    const b = $("#play");
+    if (b.getAttribute("aria-pressed") === "true") { tok++; RUN++; stopAudio(); return played(b); }
+    const my = ++tok; stopAudio(); b.setAttribute("aria-pressed", "true");
+    await playAll(1, (k, n) => { if (my === tok && b.isConnected) b.innerHTML = `${ic("stop")} 멈추기 · ${k}/${n}줄`; });
+    if (my !== tok || !b.isConnected) return;
+    played(b);
   };
   function showQ() {
     const q = d.listen_q;
     if (!q) { $("#q").innerHTML = `<button class="go" id="nx">다음: ${nextLabel()}</button>`; $("#nx").onclick = next; return; }
-    $("#q").innerHTML = `<p class="ko" style="margin-top:18px">${esc(q.q)}</p>${q.options.map((o, i) => [o, i]).sort(() => Math.random() - .5).map(([o, i]) => `<button class="opt" data-i="${i}">${esc(o)}</button>`).join("")}<p class="muted" id="fb"></p>`;
+    $("#q").innerHTML = `<p class="ko q">${esc(q.q)}</p>${q.options.map((o, i) => [o, i]).sort(() => Math.random() - .5).map(([o, i]) => `<button class="opt" data-i="${i}">${esc(o)}</button>`).join("")}<p class="muted" id="fb"></p>`;
     $("#q").querySelectorAll(".opt").forEach(b => b.onclick = () => {
       LS.stats.listenTries++;
-      if (+b.dataset.i !== q.answer) { b.classList.add("wrong"); b.disabled = true; $("#fb").textContent = "다시 들어보고 골라보세요."; return; }
+      if (+b.dataset.i !== q.answer) { settleOpt(b, false, true); $("#fb").textContent = "다시 들어보고 골라보세요."; return; }
       if ($("#tx")) $("#tx").remove();
-      $("#q").innerHTML = `<p class="ko" style="margin-top:18px">정답이에요.</p>${d.pragmatic ? `<p class="muted">${ic("bulb", 14)} ${esc(d.pragmatic)}</p>` : ""}
+      $("#q").innerHTML = `<p class="ko q">정답이에요.</p>${d.pragmatic ? `<p class="muted">${ic("bulb", 14)} ${esc(d.pragmatic)}</p>` : ""}
         <p class="muted" style="margin-top:14px">대본: 표시된 부분이 오늘 표현이에요. 문맥 속에서 어떻게 쓰였는지 보세요.</p>
         ${d.lines.map(l => `<div class="line"><div class="sp">${esc(who(l.sp))}</div>${hl(l.en, l.chunks)}<div class="muted">${esc(l.ko)}</div></div>`).join("")}
         <button class="go" id="nx">다음: ${nextLabel()}</button>`;
@@ -426,7 +441,7 @@ function shadow(el) {
     for (let i = 0; i < L.length; i++) {
       if (r !== RUN || stop) break;
       el.querySelectorAll(".line").forEach(x => x.classList.remove("on"));
-      const le = $("#l" + i); le.classList.add("on"); le.scrollIntoView({ block: "center", behavior: "smooth" });
+      const le = $("#l" + i); le.classList.add("on"); le.scrollIntoView({ block: "center", behavior: scrollMode() });
       const t0 = Date.now();
       await speak(L[i].en, { rate, who: vo(L[i].sp) });
       if (stop) break;
@@ -460,15 +475,15 @@ function improv(el) {
     : [...new Set((LS.day.lines || []).filter(l => l.sp === "B").flatMap(l => l.chunks || []))]).filter(id => S.chunks[id]).slice(0, 6);
   const used = new Set(); let k = 0, after = false, cur = 0;
   const head = `<div class="card"><p class="ko">${esc(it.situation_ko)}</p><p class="en">“${esc(it.starter_en)}”</p>${LS.silent ? "" : `<button id="hear">${ic("speaker")} 상대 말 듣기</button>`}</div>`;
-  const chips = () => ids.length ? `<div class="card"><p class="muted">넣을 표현 · 말하면서 눌러 체크하세요</p><div class="chips">${ids.map(id => `<button class="chip ${used.has(id) ? "sel" : ""}" data-c="${id}">${esc(S.chunks[id].en)}</button>`).join("")}</div></div>` : "";
+  const chips = () => ids.length ? `<div class="card"><p class="muted">넣을 표현 · 말하면서 눌러 체크하세요</p><div class="chips">${ids.map(id => `<button class="chip ${used.has(id) ? "sel" : ""}" aria-pressed="${used.has(id)}" data-c="${id}">${esc(S.chunks[id].en)}</button>`).join("")}</div></div>` : "";
   const flow = () => (it.flow_ko || []).length ? `<div class="card"><p class="muted">이 순서로 말해보세요</p><ol class="flow">${it.flow_ko.map(f => `<li>${esc(f)}</li>`).join("")}</ol></div>` : "";
-  const model = () => it.model ? `<div class="card"><p class="muted">모범 답 · 소리 내 한 번 따라 읽고 다음 라운드로 가세요</p><div class="en" style="font-size:17px;line-height:1.6">${hl(it.model, ids)}</div>
+  const model = () => it.model ? `<div class="card"><p class="muted">모범 답 · 소리 내 한 번 따라 읽고 다음 라운드로 가세요</p><div class="en sm">${hl(it.model, ids)}</div>
     <div id="mk" class="muted" hidden>${esc(it.model_ko || "")}</div><div class="row">${LS.silent ? "" : `<button id="mp">${ic("speaker")} 듣기</button>`}${it.model_ko ? `<button id="mko">한국어 보기</button>` : ""}</div></div>` : "";
   const bindGuide = () => {
-    el.querySelectorAll("[data-c]").forEach(b => b.onclick = () => { const id = b.dataset.c; used.has(id) ? used.delete(id) : used.add(id); b.classList.toggle("sel", used.has(id)); LS.stats.improvUsed = used.size; });
-    if ($("#mp")) $("#mp").onclick = () => speak(it.model, { who: "B" });
+    el.querySelectorAll("[data-c]").forEach(b => b.onclick = () => { const id = b.dataset.c; used.has(id) ? used.delete(id) : used.add(id); press(b, used.has(id)); LS.stats.improvUsed = used.size; });
+    listenBtn($("#mp"), () => speak(it.model, { who: "B" }));
     if ($("#mko")) $("#mko").onclick = () => { $("#mk").hidden = !$("#mk").hidden; $("#mko").textContent = $("#mk").hidden ? "한국어 보기" : "한국어 숨기기"; };
-    if ($("#hear")) $("#hear").onclick = () => speak(it.starter_en, { who: vo("A") });
+    listenBtn($("#hear"), () => speak(it.starter_en, { who: vo("A") }));
   };
   if (LS.silent) { // 조용한 모드: 표현·순서를 보며 90초 쓰기 → 모범 답과 비교 (채점 없음)
     el.innerHTML = `${head}${chips()}${flow()}<div class="card"><p class="muted">90초 안에 영어로 세 문장 이상 써보세요. 위 표현을 최대한 넣어보세요.</p>
@@ -509,16 +524,16 @@ function measure(el) {
   let conf = 0;
   el.innerHTML = `<div class="card"><p class="ko">60초 자유 발화</p>
     <p class="muted">이번 주에 있었던 일을 배운 표현을 최대한 넣어 60초 동안 말하세요. 폰 음성 메모로 녹음해두면 나중에 비교할 수 있어요.</p>
-    <div class="timer" id="tm">60</div><button class="go" id="go">${ic("play")} 60초 시작</button></div>
+    <div class="timer" id="tm">60</div><button class="go2" id="go">${ic("play")} 60초 시작</button></div>
     <div class="card"><label>3초 넘게 멈춘 횟수<input id="p" type="number" inputmode="numeric" min="0"></label>
     <label>이번 주 표현을 쓴 개수<input id="u" type="number" inputmode="numeric" min="0"></label>
-    <label>자신감 (1~5)</label><div class="row" id="cf">${[1, 2, 3, 4, 5].map(v => `<button data-v="${v}">${v}</button>`).join("")}</div></div>
+    <label>자신감 (1~5)</label><div class="row" id="cf">${[1, 2, 3, 4, 5].map(v => `<button data-v="${v}" aria-pressed="false">${v}</button>`).join("")}</div></div>
     <button class="go" id="sv" disabled>기록하고 다음으로</button>`;
   $("#go").onclick = async () => { $("#go").disabled = true; await countdown(60, $("#tm")); if ($("#go")) $("#go").disabled = false; };
   const check = () => { $("#sv").disabled = !(conf && $("#p").value !== "" && $("#u").value !== ""); };
   $("#p").oninput = $("#u").oninput = check;
   el.querySelectorAll("#cf button").forEach(b => b.onclick = () => {
-    conf = +b.dataset.v; el.querySelectorAll("#cf button").forEach(x => x.classList.toggle("sel", x === b)); check();
+    conf = +b.dataset.v; el.querySelectorAll("#cf button").forEach(x => press(x, x === b)); check();
   });
   $("#sv").onclick = () => { LS.measure = { pauses: +$("#p").value, used: +$("#u").value, confidence: conf }; next(); };
 }
@@ -528,16 +543,16 @@ const STORY_REL = ["더 친해지고 싶어요", "같이 할 일이 생겨요", 
 function storyCard(who) {
   return `<div class="card" id="story"><h3>내일 이야기</h3><p class="muted">고르거나 적으면 다음 레슨 대화가 이어서 만들어져요. 건너뛰어도 돼요.</p>
     ${who ? `<p style="font-weight:600;margin:14px 0 8px">오늘 만난 ${esc(who.name)}, 다음엔 어떻게 될까요?</p>
-    <div class="pills" id="srel">${STORY_REL.map(v => `<button class="pill" data-v="${esc(v)}">${esc(v)}</button>`).join("")}</div>` : ""}
+    <div class="pills" id="srel">${STORY_REL.map(v => `<button class="pill" aria-pressed="false" data-v="${esc(v)}">${esc(v)}</button>`).join("")}</div>` : ""}
     <label for="ssoon">곧 영어로 할 일이 있나요? (선택)</label>
     <input id="ssoon" type="text" maxlength="100" autocomplete="off" placeholder="예: 목요일 회의에서 일정 미루자고 말하기">
-    <div class="pills" id="swhen" style="margin-top:8px"><button class="pill sel" data-v="내일">내일</button><button class="pill" data-v="이번 주">이번 주</button><button class="pill" data-v="언젠가">언젠가</button></div></div>`;
+    <div class="pills" id="swhen" style="margin-top:8px"><button class="pill sel" aria-pressed="true" data-v="내일">내일</button><button class="pill" aria-pressed="false" data-v="이번 주">이번 주</button><button class="pill" aria-pressed="false" data-v="언젠가">언젠가</button></div></div>`;
 }
 function bindStory(el, who) {
   const v = { rel: "", when: "내일" };
   const one = (box, key) => el.querySelectorAll(`#${box} button`).forEach(b => b.onclick = () => {
     v[key] = v[key] === b.dataset.v && key === "rel" ? "" : b.dataset.v; // 다시 누르면 선택 취소 (관계만)
-    el.querySelectorAll(`#${box} button`).forEach(x => x.classList.toggle("sel", x.dataset.v === v[key]));
+    el.querySelectorAll(`#${box} button`).forEach(x => press(x, x.dataset.v === v[key]));
   });
   if (who) one("srel", "rel"); one("swhen", "when");
   return () => {
@@ -567,14 +582,14 @@ function finish(el) {
   const who = LS.day.type === "learn" && LS.cast && LS.cast.A && LS.cast.A.name ? LS.cast.A : null;
   el.innerHTML = `<div class="card"><p class="ko">저장하면 오늘 알림이 멈춰요</p><p class="score"><b class="sO">맞음 ${t.O}</b><b class="sT">애매 ${t.T}</b><b class="sX">못 함 ${t.X}</b></p></div>
     ${askPrev ? `<div class="card"><h3>지난 실전 미션</h3><p class="muted">"${esc(prev.stats.mission)}"를 실제 대화나 혼잣말로 써봤나요?</p>
-      <div class="row" id="mp"><button data-v="1">써봤다</button><button data-v="0">못 썼다</button></div></div>` : ""}
+      <div class="row" id="mp"><button data-v="1" aria-pressed="false">써봤다</button><button data-v="0" aria-pressed="false">못 썼다</button></div></div>` : ""}
     ${cands.length ? `<div class="card"><h3>오늘의 실전 미션</h3><p class="muted">다음 학습 전까지 실제로 한 번 써볼 표현을 고르세요. 누군가에게 말하거나, 혼잣말로 상황을 만들어 써도 돼요.</p>
-      <div class="pills" id="mi">${cands.map(c => `<button class="pill" data-v="${esc(c.en)}">${esc(c.en)}</button>`).join("")}</div></div>` : ""}
+      <div class="pills" id="mi">${cands.map(c => `<button class="pill" aria-pressed="false" data-v="${esc(c.en)}">${esc(c.en)}</button>`).join("")}</div></div>` : ""}
     ${storyCard(who)}
     <button class="go" id="sv">저장하고 레슨 ${LS.n} 끝내기</button><p class="muted" id="msg" role="status"></p>`;
   const pick = (box, key, conv) => el.querySelectorAll(`#${box} button`).forEach(b => b.onclick = () => {
     LS.stats[key] = conv(b.dataset.v); if (key === "missionPrev") LS.stats.missionPrevFor = prev.date;
-    el.querySelectorAll(`#${box} button`).forEach(x => x.classList.toggle("sel", x === b));
+    el.querySelectorAll(`#${box} button`).forEach(x => press(x, x === b));
   });
   if (askPrev) pick("mp", "missionPrev", v => v === "1");
   if (cands.length) pick("mi", "mission", v => v);
@@ -589,12 +604,12 @@ function finish(el) {
         body: JSON.stringify({ n: LS.n, results: LS.results, measure: LS.measure, stats: { ...LS.stats, type: LS.day.type, minutes } })
       });
       res = await r.json().catch(() => ({}));
-    } catch (e) { b.disabled = false; $("#msg").textContent = `저장하지 못했어요. 연결을 확인하고 다시 누르세요. (${e.message})`; return; }
+    } catch (e) { b.disabled = false; $("#msg").innerHTML = `연결이 끊겼어요. 오늘 한 기록은 이 화면에 남아 있어요. 연결되면 위 버튼을 다시 눌러주세요.<span class="err" style="display:block">오류 코드 ${esc(e.message)}</span>`; return; }
     if (r.status === 409) { // 다른 기기에서 진도가 바뀜
       clearResume(); LS = null;
       $("#msg").innerHTML = `${esc(res.error || "진도가 바뀌었어요.")} <button class="go" id="rl">새로고침</button>`; $("#rl").onclick = () => location.reload(); return;
     }
-    if (!r.ok) { b.disabled = false; $("#msg").textContent = `저장하지 못했어요. 다시 눌러주세요. (${res.error || r.status})`; return; }
+    if (!r.ok) { b.disabled = false; $("#msg").innerHTML = `저장하지 못했어요. 기록은 이 화면에 남아 있으니 잠시 뒤 다시 눌러주세요.<span class="err" style="display:block">오류 코드 ${esc(res.error || r.status)}</span>`; return; }
     track("complete", { lesson: LS.n, minutes, O: t.O, T: t.T, X: t.X, mode: LS.stats.mode }); flush();
     const sent = sendStory(story(), LS.n); // 내일 이야기: 레슨 저장과 따로, 기다리지 않음
     LS = null; clearResume();
@@ -638,7 +653,7 @@ function study(el) {
     const c = C[i], line = (LS.day.lines || []).find(l => (l.chunks || []).includes(c.id)); let reps = 0;
     const need = LS.diff.lv === "기초" ? 5 : 2;
     el.innerHTML = `<div class="card"><div class="count">${i + 1} / ${C.length}</div>
-      <p class="chunk">${esc(c.en)}</p><p class="ko" style="font-size:16px">${esc(c.ko)}</p>
+      <p class="chunk">${esc(c.en)}</p><p class="ko sm">${esc(c.ko)}</p>
       ${c.use_ko ? `<p class="muted">${ic("pin", 14)} 이럴 때: ${esc(c.use_ko)}</p>` : ""}<p class="muted">${ic("bulb", 14)} ${esc(c.note)}</p>
       ${c.sound ? `<p class="muted">${ic("wave", 14)} 소리: ${esc(c.sound)}</p>` : ""}
       ${line ? `<div class="line on"><div class="sp">대화 속에서</div>${hl(line.en, [c.id])}<div class="muted">${esc(line.ko)}</div></div>` : ""}</div>
@@ -650,7 +665,7 @@ function study(el) {
       <p class="muted">${LS.silent ? "표현을 속으로 세 번 읽으며 실제로 말하는 장면을 떠올려보세요." : `표현을 듣고 소리 내 따라 말하세요. ${need}번 따라 하면 넘어갈 수 있어요.`}</p>
       <button class="go" id="rep">${ic("speaker")} 듣고 따라 말하기 (0/${need})</button>`;
     el.querySelectorAll("[data-e]").forEach(b => b.onclick = () => {
-      const e = c.ex[b.dataset.e]; $("#e" + b.dataset.e).innerHTML = `<div class="en" style="font-size:17px">${hl(e.en, [c.id])}</div>`;
+      const e = c.ex[b.dataset.e]; $("#e" + b.dataset.e).innerHTML = `<div class="en sm">${hl(e.en, [c.id])}</div>`;
       b.remove(); auto(e.en, "B");
     });
     const saveMineNow = async () => {
@@ -669,7 +684,7 @@ function study(el) {
       return;
     }
     b.onclick = async () => {
-      b.disabled = true; await speak(c.en, { who: "B" }); await sleep(1500);
+      b.disabled = true; stopAudio(); await speak(c.en, { who: "B" }); await sleep(1500);
       if (!$("#rep")) return;
       reps++; b.disabled = false;
       if (reps < need) b.innerHTML = `${ic("speaker")} 듣고 따라 말하기 (${reps}/${need})`;
@@ -701,7 +716,7 @@ function drills(el) {
     el.innerHTML = `<div class="card"><div class="count">${i + 1} / ${items.length}</div><p class="muted">${title[it.kind]}</p><div id="q"></div><div id="res"></div></div><div id="ctl"></div>`;
     const done = (ok, ans) => {
       rec(it.kind, ok);
-      $("#res").innerHTML = `<p class="ko" style="margin-top:12px;color:${ok ? "var(--o)" : "var(--x)"}">${ok ? "정답!" : "정답은"}</p><div class="en">${hl(ans, [it.c.id])}</div>`;
+      $("#res").innerHTML = `<p class="ko vd ${ok ? "o" : "x"}">${ok ? "정답!" : "정답은"}</p><div class="en">${hl(ans, [it.c.id])}</div>`;
       auto(ans, "B");
       $("#ctl").innerHTML = `<button class="go" id="nx">${i < items.length - 1 ? "다음 문제" : `다음: ${nextLabel()}`}</button>`;
       $("#nx").onclick = () => { i++; show(); };
@@ -713,11 +728,11 @@ function drills(el) {
       return;
     }
     $("#q").innerHTML = (it.kind === "cloze"
-      ? `<p class="en" style="font-size:18px">${esc(blank(it.s.en, it.c))}</p><p class="muted">${esc(it.s.ko)}</p>`
+      ? `<p class="en sm">${esc(blank(it.s.en, it.c))}</p><p class="muted">${esc(it.s.ko)}</p>`
       : `<p class="ko">${ic("pin", 16)} ${esc(it.c.use_ko)}</p>`) + it.opts.map(o => `<button class="opt" data-id="${esc(o.id)}">${esc(o.en)}</button>`).join("");
     el.querySelectorAll("[data-id]").forEach(b => b.onclick = () => {
       const ok = b.dataset.id === it.c.id;
-      el.querySelectorAll("[data-id]").forEach(x => { x.disabled = true; if (x.dataset.id === it.c.id) x.classList.add("right"); else if (x === b) x.classList.add("wrong"); });
+      el.querySelectorAll("[data-id]").forEach(x => settleOpt(x, x.dataset.id === it.c.id, x === b));
       done(ok, it.kind === "cloze" ? it.s.en : it.c.en);
     });
   };
@@ -736,7 +751,7 @@ function roleplay(el) {
       <div id="hint">${t.hint ? `<button class="vbtn" id="hb">${ic("bulb", 16)} 힌트 보기</button>` : `<p class="muted">힌트 없이 스스로 말해보는 턴이에요.</p>`}</div><div id="ans"></div></div>
       ${LS.silent ? "" : `<button id="hear">${ic("speaker")} 상대 말 다시 듣기</button>`}<div id="ctl"><button class="go" id="rv">말한 뒤 모범 답 보기</button></div>`;
     auto(t.a, vo("A"));
-    if ($("#hear")) $("#hear").onclick = () => { LS.stats.replays++; speak(t.a, { who: vo("A") }); };
+    listenBtn($("#hear"), () => { LS.stats.replays++; return speak(t.a, { who: vo("A") }); });
     let hinted = false;
     if ($("#hb")) $("#hb").onclick = () => { hinted = true; LS.stats.hints++; $("#hint").innerHTML = `<p class="muted">쓸 표현: ${esc(t.hint)}</p>`; };
     const models = `<div class="line on"><div class="sp">모범 답</div>${hl(t.model, ids)}</div>${t.model_alt ? `<div class="line"><div class="sp">이렇게 말해도 돼요</div>${esc(t.model_alt)}</div>` : ""}`;
@@ -744,8 +759,10 @@ function roleplay(el) {
       const opts = shuffle([t.model, ...shuffle(R.turns.filter(x => x !== t).map(x => x.model)).slice(0, 2)]);
       $("#ctl").innerHTML = `<p class="muted">알맞은 대답을 고르세요.</p>` + opts.map((o, k) => `<button class="opt" data-k="${k}">${esc(o)}</button>`).join("");
       el.querySelectorAll("#ctl [data-k]").forEach(b => b.onclick = () => {
-        el.querySelectorAll("#ctl [data-k]").forEach(x => { x.disabled = true; if (opts[+x.dataset.k] === t.model) x.classList.add("right"); else if (x === b) x.classList.add("wrong"); });
-        if (opts[+b.dataset.k] !== t.model) mark(ids, "X");
+        const ok = opts[+b.dataset.k] === t.model;
+        el.querySelectorAll("#ctl [data-k]").forEach(x => settleOpt(x, opts[+x.dataset.k] === t.model, x === b));
+        if (!ok) mark(ids, "X");
+        $("#ans").innerHTML = `<p class="ko vd ${ok ? "o" : "x"}">${ok ? "정답!" : "정답은"}</p>${ok ? "" : models}`;
         $("#ctl").insertAdjacentHTML("beforeend", `<button class="go" id="nx">${nxt}</button>`);
         $("#nx").onclick = () => { i++; i < R.turns.length ? show() : next(); };
       });
@@ -756,7 +773,7 @@ function roleplay(el) {
       $("#ans").innerHTML = models;
       speak(t.model, { who: "B" });
       $("#ctl").innerHTML = `<button id="ag">${ic("speaker")} 모범 답 다시 듣기</button>${gradeRow(slow)}`;
-      $("#ag").onclick = () => speak(t.model, { who: "B" });
+      listenBtn($("#ag"), () => speak(t.model, { who: "B" }));
       onGrade(el, r => { mark(ids, hinted && r === "O" ? "T" : r); i++; i < R.turns.length ? show() : next(); }); // 힌트를 봤으면 최대 △
     });
   };
@@ -768,18 +785,34 @@ function roleplay(el) {
 function compareHTML(L) {
   return `<div class="card" style="margin-top:14px"><h3>${ic("mic")} 내 발음 비교</h3><p class="muted">내 대사를 녹음해서 원어민 음성과 번갈아 들어보세요. 차이가 들리는 부분이 교정 포인트예요. 녹음은 저장되지 않아요.</p>
     ${L.map((l, i) => l.sp !== "B" ? "" : `<div class="line"><div>${esc(l.en)}</div>
-      <div class="row"><button data-n="${i}">${ic("speaker")} 원어민</button><button data-r="${i}">${ic("mic")} 녹음</button><button data-m="${i}" ${LS.recs[i] ? "" : "disabled"}>${ic("play")} 내 목소리</button></div></div>`).join("")}</div>`;
+      <div class="row trio"><button data-n="${i}">${ic("speaker")} 원어민</button><button data-r="${i}" aria-pressed="false">${ic("mic")} 녹음</button><button data-m="${i}" ${LS.recs[i] ? "" : "disabled"}>${ic("play")} 내 목소리</button></div>
+      <p class="gate mnote" id="mic${i}" role="status" hidden>마이크가 막혀 있어요. 설정 › Safari › 마이크에서 허용한 뒤 다시 누르세요.</p></div>`).join("")}</div>`;
 }
 function bindCompare(L) {
   const box = $("#stage"); // 화면 전체가 아니라 이 단계 안에서만 찾기 (하단 탭도 data-r을 씀)
-  box.querySelectorAll("[data-n]").forEach(b => b.onclick = () => { stopAudio(); speak(L[b.dataset.n].en, { who: "B" }); });
-  box.querySelectorAll("[data-m]").forEach(b => b.onclick = () => playBlob(LS.recs[b.dataset.m]));
-  box.querySelectorAll("[data-r]").forEach(b => b.onclick = async () => {
-    const i = b.dataset.r;
-    if (b.rec) { const blob = await b.rec.stop(); b.rec = null; b.innerHTML = `${ic("mic")} 다시 녹음`; if (blob) { LS.recs[i] = blob; const m = box.querySelector(`[data-m="${i}"]`); if (m) m.disabled = false; } return; }
-    try {
-      stopAudio(); const rec = await recStart(); b.rec = rec; b.innerHTML = `${ic("stop")} 멈추기`;
-      setTimeout(() => { if (b.rec === rec) b.click(); }, 10000); // 이 녹음일 때만 자동 정지
-    } catch (e) { b.textContent = "마이크 권한 필요"; }
+  box.querySelectorAll("[data-n]").forEach(b => listenBtn(b, () => speak(L[b.dataset.n].en, { who: "B" })));
+  box.querySelectorAll("[data-m]").forEach(b => listenBtn(b, () => (LS.recs[b.dataset.m] ? playBlob(LS.recs[b.dataset.m]) : null)));
+  const recs = [...box.querySelectorAll("[data-r]")];
+  const lock = on => recs.forEach(x => { if (!x.rec) x.disabled = on; }); // 한 줄 녹음 중엔 다른 녹음 버튼 잠금
+  recs.forEach(b => b.onclick = async () => {
+    const i = b.dataset.r, note = box.querySelector(`#mic${i}`);
+    if (b.rec) {
+      clearInterval(b.tk); const r = b.rec; b.rec = null;
+      b.classList.remove("rec"); b.setAttribute("aria-pressed", "false"); b.innerHTML = `${ic("mic")} 다시 녹음`; lock(false);
+      const blob = await r.stop();
+      if (blob) { LS.recs[i] = blob; const m = box.querySelector(`[data-m="${i}"]`); if (m) m.disabled = false; }
+      return;
+    }
+    let rec;
+    try { stopAudio(); resetPB(); rec = await recStart(); }
+    catch (e) { if (note) note.hidden = false; return; } // 아이콘·글자는 그대로, 아래에 안내
+    if (note) note.hidden = true;
+    b.rec = rec; b.classList.add("rec"); b.setAttribute("aria-pressed", "true"); lock(true);
+    let s = 10; const draw = () => { b.innerHTML = `${ic("stop")} 멈추기 · ${s}초`; }; draw();
+    b.tk = setInterval(() => { // 10초 뒤 자동 정지 (이 녹음일 때만)
+      if (b.rec !== rec) return clearInterval(b.tk);
+      if (!b.isConnected) { clearInterval(b.tk); b.rec = null; rec.stop(); return; } // 화면이 바뀌면 마이크도 끔
+      if (--s <= 0) { clearInterval(b.tk); b.click(); } else draw();
+    }, 1000);
   });
 }
