@@ -24,10 +24,13 @@ async function loadAll() {
   S.monthly = S.week % 4 === 0 && S.dw >= 6;
   S.weeks = {}; S.chunks = {};
   const ws = Array.from({ length: S.week }, (_, i) => i + 1); // 주차 파일을 동시에 받아 시작 속도 유지
-  const pub = w => fetch(`content/w${String(w).padStart(2, "0")}.json`, { cache: "no-cache" }).then(r => (r.ok ? r.json() : null)).catch(() => null);
+  const errs = new Set(); // 연결 실패(오류·5xx)와 '아직 안 올라옴(404)'을 구분하려고 기록
+  const get = (w, url) => fetch(url, { cache: "no-cache" }).then(r => (r.ok ? r.json() : (r.status >= 500 && errs.add(w), null))).catch(() => { errs.add(w); return null; });
+  const pub = w => get(w, `content/w${String(w).padStart(2, "0")}.json`);
   // 맞춤 레슨: 서버가 비공개 저장소에서 내 레슨을 주면 그걸 쓰고, 없으면 공개 레슨
-  const mine = w => fetch(`${API}/api/week?k=${encodeURIComponent(KEY)}&w=${w}`, { cache: "no-cache" }).then(r => (r.ok ? r.json() : null)).catch(() => null);
+  const mine = w => get(w, `${API}/api/week?k=${encodeURIComponent(KEY)}&w=${w}`);
   const got = await Promise.all(ws.map(async w => (S.st.privateContent && (await mine(w))) || pub(w)));
+  S.loadErr = ws.filter((w, i) => !got[i] && errs.has(w)); // 받지 못한 주차 (연결 문제)
   got.forEach((d, i) => {
     if (!d) return; const w = ws[i]; S.weeks[w] = d;
     for (const dd of d.days) for (const c of dd.chunks || []) S.chunks[c.id] = { ...c, week: w };
@@ -93,7 +96,39 @@ async function saveMine(id, text) {
   try { localStorage.setItem(MKEY(), JSON.stringify(S.st.mine)); } catch (e) {}
   try { const r = await fetch(`${API}/api/mine?k=${encodeURIComponent(KEY)}`, { method: "POST", body: JSON.stringify({ id, text }) }); return r.ok; } catch (e) { return false; }
 }
-const stopAudio = () => { try { speechSynthesis.cancel(); } catch (e) {} };
+let CUR_AUDIO = null; // 재생 중인 녹음 (멈추기용)
+const stopAudio = () => {
+  try { speechSynthesis.cancel(); } catch (e) {}
+  if (CUR_AUDIO) { const a = CUR_AUDIO; CUR_AUDIO = null; try { a.pause(); } catch (e) {} a._end(); }
+};
+// 듣기 버튼: 누르면 하던 소리를 끊고 재생, 재생 중엔 '멈추기'(다시 누르면 멈춤), 끝나면 원래대로
+let PB = null, PBT = 0;
+function resetPB() {
+  const b = PB; PB = null; if (!b) return;
+  b.setAttribute("aria-pressed", "false"); if (b.isConnected) b.innerHTML = b._label;
+}
+function listenBtn(b, play, compact = false) {
+  if (!b) return;
+  if (PB !== b) b._label = b.innerHTML;
+  b.setAttribute("aria-pressed", PB === b ? "true" : "false");
+  b.onclick = async () => {
+    if (PB === b) { PBT++; stopAudio(); resetPB(); return; }
+    stopAudio(); resetPB();
+    const my = ++PBT; PB = b; b.setAttribute("aria-pressed", "true");
+    b.innerHTML = compact ? ic("stop") : `${ic("stop")} 멈추기`;
+    try { await play(); } catch (e) {}
+    if (my === PBT) resetPB();
+  };
+}
+const press = (b, on) => { b.classList.toggle("sel", on); b.setAttribute("aria-pressed", on ? "true" : "false"); }; // 고르는 버튼 상태
+const scrollMode = () => (matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth");
+// 보기 고른 뒤: 정답·내 답은 또렷하게(테두리·아이콘·읽어주는 글자), 나머지만 흐리게
+function settleOpt(x, right, mine) {
+  x.disabled = true;
+  if (!right && !mine) return;
+  x.classList.add(right ? "right" : "wrong");
+  x.insertAdjacentHTML("beforeend", `<span class="mk">${ic(right ? "check" : "x")}<span class="sr">${right ? (mine ? "정답, 내 답" : "정답") : "내 답"}</span></span>`);
+}
 // 조용한 모드: 말하기 대신 단어 조각 맞추기, 자동 재생 끔
 const isSilent = () => { try { return localStorage.getItem("sd_silent") === "1"; } catch (e) { return false; } };
 const setSilent = v => { try { localStorage.setItem("sd_silent", v ? "1" : "0"); } catch (e) {} };
@@ -117,16 +152,20 @@ async function recStart() {
   return rec;
 }
 function playUrl(url) {
-  return new Promise(res => { const a = new Audio(url); a.onended = a.onerror = res; a.play().catch(res); });
+  return new Promise(res => {
+    const a = new Audio(url), end = () => { if (CUR_AUDIO === a) CUR_AUDIO = null; res(); };
+    a.onended = a.onerror = end; a._end = end; CUR_AUDIO = a; a.play().catch(end);
+  });
 }
 const playBlob = blob => playUrl(URL.createObjectURL(blob));
 // 서버에 저장된 녹음: iPhone은 범위 요청 없는 오디오 주소를 재생 못 할 수 있어서 먼저 받아서 재생
-const playRemote = url => fetch(url).then(r => (r.ok ? r.blob() : Promise.reject(r.status))).then(playBlob);
+// still(): 받는 사이 멈추기를 눌렀으면 재생하지 않음
+const playRemote = (url, still = () => true) => fetch(url).then(r => (r.ok ? r.blob() : Promise.reject(r.status))).then(b => (still() ? playBlob(b) : null));
 
 // ---------- 아이콘 (선 아이콘, 글자색을 따름) ----------
 const IC = {
   help: '<circle cx="12" cy="12" r="9.5"/><path d="M9.3 9.2a2.8 2.8 0 0 1 5.4 1c0 1.9-2.7 2.6-2.7 4"/><path d="M12 17.4h.01"/>',
-  x: '<path d="M6 6l12 12M18 6L6 18"/>',
+  x: '<path d="M6 6l12 12M18 6L6 18"/>', check: '<path d="M5 12.5l4.5 4.5L19 7.5"/>',
   speaker: '<path d="M11 5L6 9H3v6h3l5 4V5z"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/>',
   mic: '<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/>',
   play: '<path d="M7 5l12 7-12 7z"/>', pause: '<path d="M8 5v14M16 5v14"/>', stop: '<rect x="6" y="6" width="12" height="12" rx="2"/>',
@@ -137,7 +176,7 @@ const IC = {
   headphones: '<path d="M4 14v-2a8 8 0 0 1 16 0v2"/><rect x="3" y="14" width="4" height="6" rx="1"/><rect x="17" y="14" width="4" height="6" rx="1"/>',
   gear: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>',
 };
-const ic = (n, s = 18) => `<svg class="ic" width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${IC[n] || ""}</svg>`;
+const ic = (n, s = 18) => `<svg class="ic" width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${IC[n] || ""}</svg>`;
 
 function voicePanel(box) {
   if (box.innerHTML) { box.innerHTML = ""; return; }
@@ -150,8 +189,8 @@ function voicePanel(box) {
   const set = (id, key, isA) => { const v = all.find(x => x.name === $(id).value); if (isA) VA = v; else VB = v; try { localStorage.setItem(key, v.name); } catch (e) {} };
   $("#sa").onchange = () => set("#sa", "sd_va", true);
   $("#sb").onchange = () => set("#sb", "sd_vb", false);
-  $("#ta").onclick = () => { stopAudio(); speak("Hey! Long time no see. How've you been?", { who: "A" }); };
-  $("#tb").onclick = () => { stopAudio(); speak("No way! Good for you!", { who: "B" }); };
+  listenBtn($("#ta"), () => speak("Hey! Long time no see. How've you been?", { who: "A" }));
+  listenBtn($("#tb"), () => speak("No way! Good for you!", { who: "B" }));
 }
 
 // ---------- 행동 기록 (관리자 분석용) ----------
@@ -176,7 +215,17 @@ function device() {
 
 // ---------- 화면 전환 ----------
 const ROUTES = {};
-function fail(msg) { $("#view").innerHTML = `<div class="card"><p class="ko">${esc(msg)}</p></div>`; }
+// 오류 화면: 할 일 한 줄 + 다시 시도, 개발용 코드는 작게
+function fail(msg, desc = "", code = "", canRetry = true) {
+  $("#view").innerHTML = `<div class="card"><p class="ko">${esc(msg)}</p>${desc ? `<p class="muted">${esc(desc)}</p>` : ""}
+    ${canRetry ? `<button class="go" id="retry">다시 시도</button>` : ""}${code ? `<p class="err">오류 코드 ${esc(code)}</p>` : ""}</div>`;
+  if (canRetry) $("#retry").onclick = retry;
+}
+const SKEL = `<div class="skel" role="status" aria-label="불러오는 중"><div class="sk-head"><span class="sk-b"></span><span class="sk-l"></span></div><div class="sk-c"></div></div>`;
+function retry() { stopAudio(); window.scrollTo(0, 0); $("#view").innerHTML = SKEL; boot(true); }
+// 레슨 자료를 연결 문제로 못 받았을 때 (홈·학습 탭 공통)
+const netErr = () => !S.today && (S.loadErr || []).includes(S.week);
+const NETERR_T = "레슨 자료를 못 받았어요", NETERR_D = "와이파이나 데이터를 확인해 주세요. 진도는 그대로예요.";
 function route() {
   stopAudio(); RUN++;
   if (CUR_REC) CUR_REC.stop();
@@ -190,10 +239,13 @@ function route() {
 }
 window.addEventListener("hashchange", route);
 
-async function boot() {
-  if (!KEY) return fail("카톡 알림의 버튼으로 한 번 열어주세요. 처음 한 번 열면 이 기기에 접속 정보가 저장돼요.");
+async function boot(again) {
+  if (!KEY) return fail("카톡 알림 속 버튼을 눌러 열어주세요", "한 번 열면 이 기기에 저장돼서, 다음부터는 바로 열려요.", "", false);
   try { await loadAll(); }
-  catch (e) { return fail(`서버에 연결하지 못했어요. 네트워크를 확인하고 새로고침하세요. (${e.message})`); }
-  track("open", { src: qs.get("src") || "direct", lesson: S.n, ...device() }); flush();
+  catch (e) {
+    if (/^40[13]$/.test(e.message)) return fail("접속 정보가 맞지 않아요", "카톡 알림 속 버튼으로 다시 열어주세요.", e.message, false);
+    return fail("서버에 연결하지 못했어요", NETERR_D, e.message);
+  }
+  if (!again) { track("open", { src: qs.get("src") || "direct", lesson: S.n, ...device() }); flush(); }
   route();
 }
