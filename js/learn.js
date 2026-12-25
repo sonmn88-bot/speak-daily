@@ -244,10 +244,12 @@ ROUTES.learn = el => {
   }
   const cnt = doneToday();
   if (S.st.today.done && !loadResume()) { // 중간에 멈춘 레슨이 있으면 묻지 않고 바로 이어서
+    const last = S.st.history.slice(-1)[0] || {}, lw = Math.ceil(last.n / 7), ld = ((S.weeks[lw] || {}).days || []).find(x => dayN(lw, x.day) === last.n); // 방금 끝낸 레슨
     el.innerHTML = `<header><h1>오늘 ${cnt}레슨 완료</h1><h2>다음 레슨도 할까요?</h2></header>
       <div class="card"><p class="muted">오늘 과제는 끝났고 알림도 멈췄어요. 원하면 다음 레슨을 미리 해도 돼요. 진도에 반영돼요.</p>
       ${cnt >= SOFT_PER_DAY ? `<p class="muted gate">오늘 벌써 ${cnt}레슨을 했어요. 하루에 몰아서 하면 기억에 남는 양이 줄어서, 남은 시간은 표현 카드 복습을 더 추천해요.</p>` : ""}
-      <button class="go" id="more">레슨 ${S.n} 시작</button><button id="rv">기록 탭에서 복습하기</button></div>`;
+      <button class="go" id="more">레슨 ${S.n} 시작</button><button id="rv">기록 탭에서 복습하기</button></div>${ld ? talkCard : ""}`;
+    if (ld) bindTalk(talkText(ld, lw, last.results));
     $("#more").onclick = () => { startLesson(); renderLearn($("#view")); };
     $("#rv").onclick = () => location.hash = "review"; return;
   }
@@ -567,12 +569,68 @@ function sendStory(data, n) {
   return true;
 }
 
+// ---------- 이 상황으로 더 말해보기: 상황·배운 표현·내 말투를 담은 글을 복사 → Claude 앱에 붙여넣고 음성으로 대화 ----------
+// 글은 지금 로그인한 사람의 답(S.st)으로만 만듦. 답이 없는 항목은 줄째로 뺌
+function talkText(day, w, results = {}) {
+  const p = S.st.profile || {}, t = S.st.tests || {}, lines = day.lines || [];
+  const A = lines.length ? (day.cast || (S.weeks[w] || {}).cast || {}).A || {} : {}, im = (day.improv || [])[0];
+  const ans = a => [...((a && a.sel) || []), ...(a && a.other ? [a.other] : [])].filter(v => v && v !== UNSURE).join(", ");
+  const name = ans(p.name), pn = A.name || "";
+  // 장면: 복습일 설명에 섞인 학습 안내 문장은 빼고, 대화가 없는 날은 즉흥 상황을 씀
+  const raw = !lines.length && im ? im.situation_ko : day.context_ko;
+  const scene = day.type === "learn" ? raw : (String(raw || "").match(/[^.!?]+[.!?]*/g) || []).map(x => x.trim()).filter(x => x && !/표현|측정|주차/.test(x)).join(" ") || day.title;
+  const ids = day.chunks && day.chunks.length ? day.chunks.map(c => c.id) : [...new Set(lines.flatMap(l => l.chunks || []))];
+  let cs = ids.map(id => S.chunks[id]).filter(Boolean);
+  if (!cs.length) cs = Object.values(S.chunks).filter(c => c.week === w);
+  cs = cs.map((c, i) => [RANK[results[c.id]] || 0, i, c]).sort((a, b) => b[0] - a[0] || a[1] - b[1]).slice(0, 8); // 오늘 막힌 표현부터
+  const picks = (k, list, only) => list.map(([q], i) => [q, ans(((t[k] || {}).answers || {})[k[0] + (i + 1)]), i + 1]).filter(([, v, n]) => v && (!only || only.includes(n))).map(([q, v]) => `- ${q}: ${v}`);
+  const me = [["하는 일", "job"], ["대화할 때", "start"], ["농담", "joke"], ["부탁·거절할 때", "direct"], ["말버릇", "habit"], ["관심사", "likes"]].map(([l, k]) => [l, ans(p[k])]).filter(x => x[1]).map(([l, v]) => `- ${l}: ${v}`)
+    .concat(picks("situ", SITU, [1, 6, 7, 9, 11, 14]), picks("voice", VOICE));
+  const lv = { 기초: "아주 쉬운 단어와 짧은 문장", 도전: "원어민 친구에게 말하듯 자연스러운 영어" }[difficulty().lv] || "쉬운 일상 영어";
+  const you = pn || "상대";
+  return `영어 말하기 연습 상대가 되어 주세요. 당신은 ${pn ? `${pn}${A.desc ? ` (${A.desc.replace(/\.$/, "")})` : ""}` : "아래 장면에서 나와 이야기하는 사람"}, 나는 장면 속 '나'${name ? ` (${name})` : ""}예요. 방금 앱에서 배운 상황을 음성으로 더 말해보려고 해요.
+
+[장면]
+${scene}
+${lines.length ? `
+[앱에서 이미 해본 대화]
+${lines.map(l => `${l.sp === "A" ? pn || "상대" : "나"}: ${l.en}`).join("\n")}
+` : ""}
+[내가 직접 말해봐야 할 표현]
+${cs.map(([r, , c]) => `- ${c.en} (${c.ko})${r ? " ← 오늘 잘 안 나온 표현" : ""}`).join("\n")}
+${me.length ? `
+[나는 이런 사람이에요]
+${me.join("\n")}
+` : ""}
+[진행 방법]
+1. 바로 시작해 주세요. 첫 답은 ${lines.length || !im ? `${you}의 영어 대사 한두 문장` : `상대의 영어 대사 "${im.starter_en}"`}만. 인사말, 설명, "알겠습니다" 같은 말은 빼 주세요.
+2. ${lines.length ? "해본 대화를 되풀이하지 말고, 같은 장소와 사이에서 새로운 용건이나 작은 문제가 생기게 해주세요." : "내 이야기에 관심을 보이며 되묻고, 새로운 이야깃거리를 하나씩 꺼내 주세요."}
+3. 위 표현이 꼭 필요해지는 상황을 하나씩 만들어 내가 먼저 말하게 해주세요. 표현을 미리 말해주거나 써보라고 시키지는 마세요. 잘 안 나온 표현부터요.
+4. ${lv}로, 한 번에 한두 문장만. 질문은 하나씩 하고 내 대답을 기다려 주세요. 소리로 들으니 대화하는 동안에는 목록, 기호, 괄호, 한국어 해설을 쓰지 마세요.
+5. 내가 틀려도 끊지 말고, ${you}의 다음 대사 안에서 맞는 문장으로 자연스럽게 받아 주세요.
+6. 내가 한국어로 말하거나 "help"라고 하면, 내 성격과 말투에 맞는 짧은 영어 문장 하나를 알려주고 내가 따라 말하면 이어가 주세요.
+7. 내가 "끝"이나 "stop"이라고 하면 역할을 멈추고 한국어로 짧게 알려주세요. 잘 쓴 표현, 아직 안 쓴 표현, 그리고 고치면 좋은 내 문장 최대 3개를 내 말투에 맞는 영어로요.`;
+}
+const TALK_T = "이 상황으로 더 말해보기";
+const talkCard = `<div class="card" id="talk"><h3>AI와 이어 말하기</h3><p class="muted">이 레슨의 상황과 표현, 내 말투를 글로 복사해요. Claude 앱에 붙여넣으면 상대역이 되어 받아 줘요.</p>
+  <button class="go2" id="tk">${TALK_T}</button><div id="tkm" role="status"></div></div>`;
+function bindTalk(text) {
+  $("#tk").onclick = async () => {
+    let ok = false;
+    try { await navigator.clipboard.writeText(text); ok = true; } catch (e) {}
+    $("#tk").innerHTML = ok ? `${ic("check")} 복사했어요 · 다시 복사` : TALK_T;
+    $("#tkm").innerHTML = `${ok ? "" : `<p class="muted">자동 복사가 막혔어요. 아래 글을 길게 눌러 전체 선택한 뒤 복사해 주세요.</p><textarea rows="6" readonly aria-label="복사할 글">${esc(text)}</textarea>`}
+      <ol class="flow muted"><li>Claude 앱에서 새 대화를 열고 붙여넣어 보내기</li><li>음파 모양 버튼을 누르고 영어로 대답하기</li><li>"stop"이라고 말하면 고칠 문장을 알려줘요</li></ol>`;
+  };
+}
+
 // ---------- 완료 ----------
 function finish(el) {
   const t = { O: 0, T: 0, X: 0 }; Object.values(LS.results).forEach(r => t[r]++);
   if (LS.practice) {
     el.innerHTML = `<div class="card"><p class="ko">연습 끝</p><p class="muted">연습은 기록에 저장되지 않아요.</p></div>
-      <button class="go" id="home">홈으로</button>`;
+      ${talkCard}<button class="go" id="home">홈으로</button>`;
+    bindTalk(talkText(LS.day, LS.w, (S.st.history.find(h => h.n === LS.n) || {}).results));
     $("#home").onclick = () => { LS = null; location.hash = "home"; };
     return;
   }
@@ -612,16 +670,19 @@ function finish(el) {
     if (!r.ok) { b.disabled = false; $("#msg").innerHTML = `저장하지 못했어요. 기록은 이 화면에 남아 있으니 잠시 뒤 다시 눌러주세요.<span class="err" style="display:block">오류 코드 ${esc(res.error || r.status)}</span>`; return; }
     track("complete", { lesson: LS.n, minutes, O: t.O, T: t.T, X: t.X, mode: LS.stats.mode }); flush();
     const sent = sendStory(story(), LS.n); // 내일 이야기: 레슨 저장과 따로, 기다리지 않음
+    const talk = talkText(LS.day, LS.w, LS.results); // 진도가 넘어가기 전에 오늘 레슨으로 만들어 둠
     LS = null; clearResume();
     try { await loadAll(); }
     catch (e) { el.innerHTML = `<div class="card"><p class="ko">레슨 완료, 저장됐어요</p><p class="muted">화면을 새로 불러오지 못했어요. 새로고침해 주세요.</p><button class="go" id="rl">새로고침</button></div>`; $("#rl").onclick = () => location.reload(); return; }
     const cnt = doneToday();
     el.innerHTML = `<div class="card"><p class="ko">레슨 완료</p><p class="muted">오늘 ${cnt}레슨 완료, 연속 ${streak()}일째예요. 오늘 알림은 더 오지 않아요.</p>${sent ? `<p class="muted resume">알려준 이야기는 다음 레슨 대화에 이어서 넣을게요.</p>` : ""}
       ${S.today ? `<button class="${cnt >= SOFT_PER_DAY ? "" : "go"}" id="more">레슨 ${S.n} 미리 하기</button><p class="muted">${cnt >= SOFT_PER_DAY ? "오늘 이미 많이 했어요. 하루에 몰아서 하면 기억 효과가 줄어서, 내일 하는 걸 더 추천해요." : "원하면 다음 레슨도 이어서 할 수 있어요."}</p>` : ""}</div>
+      ${talkCard}
       <div class="row"><button id="h" class="${S.today && cnt < SOFT_PER_DAY ? "" : "go"}">홈</button><button id="a">분석 보기</button></div>`;
     if (S.today) $("#more").onclick = () => { startLesson(); renderLearn($("#view")); }; // 완료 카드 안이 아니라 화면 전체에 새 레슨
     $("#h").onclick = () => location.hash = "home";
     $("#a").onclick = () => location.hash = "stats";
+    bindTalk(talk);
   };
 }
 
