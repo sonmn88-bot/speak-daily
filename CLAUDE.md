@@ -9,6 +9,7 @@
 - `index.html` 앱 본체(홈·학습·기록·분석 탭), `admin.html` 관리자 페이지(본인 계정의 ⚙️로만 진입)
 - `js/core.js` 공통·진도, `js/learn.js` 학습 흐름, `js/stats.js` 기록·분석, `js/persona.js` 개인 맞춤 질문지
 - `content/wNN.json` 주차별 레슨 (현재 w01~w05, w04·05는 뉴욕 여행 상황)
+- 음성: 레슨 문장은 미리 만든 AI 음성(서버 `/api/voice`, 파일은 speak-content `audio/`), 없거나 느리면 기기 음성. 전부 `js/core.js`의 `speak()`를 거침
 - `DESIGN.md` 디자인 규칙·색 토큰 → 화면 수정 전 반드시 읽을 것
 
 ## 학습 설계 (바꾸지 말 것)

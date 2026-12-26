@@ -198,6 +198,13 @@ function newSession(day, w, practice, silentOv) {
   return s;
 }
 
+// 이 레슨에서 들을 문장 (나오는 순서대로 미리 받음)
+function lessonVoices(s) {
+  const d = s.day, A = vo("A"), L = d.lines || [], ch = c => [["B", c.en], ...(c.ex || []).map(e => ["B", e.en])];
+  return [...s.due.flatMap(ch), ...L.map(l => [vo(l.sp), l.en]), ...(d.chunks || []).flatMap(ch), ...s.test.flatMap(ch),
+    ...((d.roleplay || {}).turns || []).flatMap(t => [[A, t.a], ["B", t.model]]), ...(d.improv || []).flatMap(m => [[A, m.starter_en], ["B", m.model]])];
+}
+
 // ---------- 중간 저장·이어하기 (단계 이름으로 저장, 이 기기에) ----------
 const RKEY = () => "sd_resume_" + String(KEY || "").slice(0, 10);
 function saveResume() {
@@ -267,6 +274,7 @@ function renderLearn(el) {
   }
   if (LS.lastStep !== LS.step) { LS.stepAt = Date.now(); LS.lastStep = LS.step; }
   saveResume();
+  if (!LS.silent && !LS.pre) { LS.pre = true; preloadVoices(lessonVoices(LS)); }
   const [, fn] = LS.steps[LS.step];
   el.innerHTML = `<header><h1>레슨 ${LS.n} · ${esc(LS.theme)}${LS.practice ? " · 연습" : ""}</h1><h2>${esc(LS.day.title)}</h2></header>
     <div class="meta"><span>난이도 ${LS.diff.lv}</span><span>${LS.silent ? "조용한 모드" : "소리 모드"}</span><button class="vbtn" id="vbtn" aria-label="음성 설정">${ic("speaker", 16)} 음성</button>${LS.practice ? `<button class="vbtn" id="qp">연습 그만두기</button>` : ""}</div>

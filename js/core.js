@@ -75,8 +75,64 @@ function pickVoices() {
 }
 if ("speechSynthesis" in window) { pickVoices(); speechSynthesis.onvoiceschanged = pickVoices; }
 
-// 음성 재생은 전부 이 함수를 거침 (나중에 AI 음성으로 바꿀 때 여기만 수정)
-function speak(text, { rate = 1, who = "A" } = {}) {
+// 음성 재생은 전부 speak()를 거침: AI 음성 파일(서버 /api/voice)이 먼저, 없거나 늦으면 기기 음성(deviceSpeak)
+const VMAP = new Map(), VREQ = new Map(); // 받은 음성 (id → 주소, 서버에 없으면 null) · 받는 중
+let SPT = 0; // 멈추기·새 재생이 들어오면 기다리던 재생은 취소
+// 내 목소리 남(B)/여(F). 전에 기기 음성에서 여자 목소리를 골라 뒀으면 여자로 시작
+let MYV = "B";
+try { MYV = localStorage.getItem("sd_myv") || (FEMALE.some(n => (localStorage.getItem("sd_vb") || "").includes(n)) ? "F" : "B"); } catch (e) {}
+const voiceOfMe = who => (who === "B" ? MYV : who);
+function voiceId(v, text) { // speak-content tools/voice.py의 voice_id와 반드시 같은 계산
+  const s = `1|${v}|${text}`; let a = 0xdeadbeef, b = 0x41c6ce57;
+  for (let i = 0; i < s.length; i++) { const c = s.charCodeAt(i); a = Math.imul(a ^ c, 2654435761); b = Math.imul(b ^ c, 1597334677); }
+  a = Math.imul(a ^ (a >>> 16), 2246822507) ^ Math.imul(b ^ (b >>> 13), 3266489909);
+  b = Math.imul(b ^ (b >>> 16), 2246822507) ^ Math.imul(a ^ (a >>> 13), 3266489909);
+  return (4294967296 * (2097151 & b) + (a >>> 0)).toString(16).padStart(14, "0");
+}
+function loadVoice(id) {
+  if (VMAP.has(id)) return Promise.resolve(VMAP.get(id));
+  if (!VREQ.has(id)) VREQ.set(id, fetch(`${API}/api/voice?k=${encodeURIComponent(KEY)}&id=${id}`)
+    .then(async r => { if (r.ok) VMAP.set(id, URL.createObjectURL(await r.blob())); else if (r.status === 404) VMAP.set(id, null); return VMAP.get(id) || null; })
+    .catch(() => null).finally(() => VREQ.delete(id)));
+  return VREQ.get(id);
+}
+// 레슨을 열 때 미리 받아 두기: [[who, 문장], ...] (한 번에 4개씩). 받아 두면 느린 곳·끊긴 곳에서도 바로 나옴
+async function preloadVoices(list) {
+  const ids = [...new Set(list.filter(x => x[1]).map(([w, t]) => voiceId(voiceOfMe(w), t)))].filter(id => !VMAP.has(id));
+  await Promise.all([0, 1, 2, 3].map(async () => { while (ids.length) await loadVoice(ids.shift()); }));
+}
+// 아이폰은 손으로 누른 순간 한 번 재생한 플레이어만 나중에 혼자 재생할 수 있어서, 플레이어 하나를 열어 두고 계속 씀
+const VEL = new Audio(); let VOPEN = false;
+document.addEventListener("click", () => {
+  if (VOPEN || isSilent() || CUR_AUDIO || !/^#(learn|radio|cards|mtest|stats)/.test(location.hash)) return;
+  VOPEN = true; VEL.src = "data:audio/wav;base64,UklGRsQAAABXQVZFZm10IBAAAAABAAEAQB8AAIA+AAACABAAZGF0YaAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"; VEL.play().catch(e => { if (e.name === "NotAllowedError") VOPEN = false; });
+}, true);
+function cutAudio() { // 나오던 소리(기기 음성·파일)를 끊고 그 재생을 끝냄
+  try { speechSynthesis.cancel(); } catch (e) {}
+  if (CUR_AUDIO) { const a = CUR_AUDIO; CUR_AUDIO = null; try { a.pause(); } catch (e) {} a._end(); }
+}
+function playVoice(url, rate, instead) {
+  return new Promise(res => {
+    cutAudio();
+    let done = false, at = -1, stuck = 0;
+    const t = setInterval(() => { if (VEL.currentTime !== at) { at = VEL.currentTime; stuck = 0; } else if (++stuck >= 6) end(); }, 500); // 전화 등으로 3초 멈춰 있으면 다음으로
+    const fin = f => { if (done) return; done = true; clearInterval(t); if (VEL._end === end) { VEL.onended = VEL.onerror = VEL.onloadedmetadata = null; if (CUR_AUDIO === VEL) CUR_AUDIO = null; } f(); };
+    const end = () => fin(res), bad = () => fin(() => instead().then(res));
+    VEL._end = VEL.onended = end; VEL.onerror = bad;
+    VEL.onloadedmetadata = () => { VEL.playbackRate = rate; };
+    VEL.src = url; VEL.defaultPlaybackRate = VEL.playbackRate = rate; VEL.preservesPitch = VEL.webkitPreservesPitch = true;
+    CUR_AUDIO = VEL; VEL.play().catch(e => (e.name === "AbortError" ? end() : bad()));
+  });
+}
+function speak(text, o = {}) {
+  const { rate = 1, who = "A" } = o, my = ++SPT;
+  const dev = () => { if (my !== SPT) return Promise.resolve(); if (CUR_AUDIO) cutAudio(); return deviceSpeak(text, o); };
+  if (who === "K" || !KEY) return dev();
+  const id = voiceId(voiceOfMe(who), text), go = url => (my !== SPT ? null : url ? playVoice(url, rate, dev) : dev());
+  if (VMAP.has(id)) return Promise.resolve(go(VMAP.get(id)));
+  return Promise.race([loadVoice(id), sleep(2500)]).then(go);
+}
+function deviceSpeak(text, { rate = 1, who = "A" } = {}) {
   return new Promise(res => {
     if (!("speechSynthesis" in window)) return res();
     const u = new SpeechSynthesisUtterance(text);
@@ -97,10 +153,7 @@ async function saveMine(id, text) {
   try { const r = await fetch(`${API}/api/mine?k=${encodeURIComponent(KEY)}`, { method: "POST", body: JSON.stringify({ id, text }) }); return r.ok; } catch (e) { return false; }
 }
 let CUR_AUDIO = null; // 재생 중인 녹음 (멈추기용)
-const stopAudio = () => {
-  try { speechSynthesis.cancel(); } catch (e) {}
-  if (CUR_AUDIO) { const a = CUR_AUDIO; CUR_AUDIO = null; try { a.pause(); } catch (e) {} a._end(); }
-};
+const stopAudio = () => { SPT++; cutAudio(); };
 // 듣기 버튼: 누르면 하던 소리를 끊고 재생, 재생 중엔 '멈추기'(다시 누르면 멈춤), 끝나면 원래대로
 let PB = null, PBT = 0;
 function resetPB() {
@@ -180,17 +233,24 @@ const ic = (n, s = 18) => `<svg class="ic" width="${s}" height="${s}" viewBox="0
 
 function voicePanel(box) {
   if (box.innerHTML) { box.innerHTML = ""; return; }
+  box.innerHTML = `<div class="card"><label>내 목소리<select id="sm"><option value="B">남자</option><option value="F">여자</option></select></label>
+    <div class="row"><button id="t1">${ic("play")} 상대</button><button id="t2">${ic("play")} 나</button></div>
+    <p class="muted">AI가 만든 음성이에요. 직접 만든 내 문장이나 연결이 느릴 때는 아래 기기 음성이 나와요.</p></div><div id="dv"></div>`;
+  $("#sm").value = MYV; $("#sm").onchange = () => { MYV = $("#sm").value; try { localStorage.setItem("sd_myv", MYV); } catch (e) {} if (LS) LS.pre = false; };
+  listenBtn($("#t1"), () => speak("Hey! Long time no see. How've you been?", { who: "A" }));
+  listenBtn($("#t2"), () => speak("No way! Good for you!", { who: "B" }));
+  box = $("#dv");
   const all = enVoices();
-  if (!all.length) { box.innerHTML = `<div class="card"><p class="muted">이 브라우저에서 영어 음성을 찾지 못했어요. 사파리로 열어보세요.</p></div>`; return; }
+  if (!all.length) return;
   const opts = sel => all.map(v => `<option value="${esc(v.name)}"${v === sel ? " selected" : ""}>${esc(v.name)} (${esc(v.lang)})</option>`).join("");
-  box.innerHTML = `<div class="card"><label>상대 목소리<select id="sa">${opts(VA)}</select></label><button id="ta">${ic("play")} 미리듣기</button>
-    <label>내 목소리<select id="sb">${opts(VB)}</select></label><button id="tb">${ic("play")} 미리듣기</button>
+  box.innerHTML = `<div class="card"><label>기기 음성 · 상대<select id="sa">${opts(VA)}</select></label><button id="ta">${ic("play")} 미리듣기</button>
+    <label>기기 음성 · 나<select id="sb">${opts(VB)}</select></label><button id="tb">${ic("play")} 미리듣기</button>
     <p class="muted">이 브라우저에서 쓸 수 있는 음성 ${all.length}개. 고른 음성은 이 기기에 저장돼요.</p></div>`;
   const set = (id, key, isA) => { const v = all.find(x => x.name === $(id).value); if (isA) VA = v; else VB = v; try { localStorage.setItem(key, v.name); } catch (e) {} };
   $("#sa").onchange = () => set("#sa", "sd_va", true);
   $("#sb").onchange = () => set("#sb", "sd_vb", false);
-  listenBtn($("#ta"), () => speak("Hey! Long time no see. How've you been?", { who: "A" }));
-  listenBtn($("#tb"), () => speak("No way! Good for you!", { who: "B" }));
+  listenBtn($("#ta"), () => deviceSpeak("Hey! Long time no see. How've you been?", { who: "A" }));
+  listenBtn($("#tb"), () => deviceSpeak("No way! Good for you!", { who: "B" }));
 }
 
 // ---------- 행동 기록 (관리자 분석용) ----------

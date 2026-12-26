@@ -436,6 +436,7 @@ ROUTES.radio = el => {
         idx++; line = 0; draw(); await sleep(1500); continue;
       }
       const l = L[line];
+      if (line === 0 || !it.pre) { it.pre = true; preloadVoices(L.map(x => [voiceOf(it, x.sp), x.en])); }
       if (mode === "gap" && l.sp === "B") await sleep(Math.min(6000, 1800 + l.en.split(" ").length * 450) / rate); // 내 차례: 먼저 말해볼 시간
       if (!playing || my !== token || r !== RUN) return;
       draw();
